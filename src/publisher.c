@@ -52,7 +52,7 @@ static int one_session(const char *kem_name, int early, const char *host, uint16
     fprintf(stderr, "[publisher] connect failed (iteration %d)\n", iteration);
     return 1;
   }
-  if(handshake_client(fd, kem_name, ca_pub, early ? connect_pkt : NULL, early ? connect_len : 0, &app_tx, &app_rx, &stats, &tm) != KEM_SUCCESS){
+  if(handshake_client(fd, kem_name, ca_pub, NULL, early ? connect_pkt : NULL, early ? connect_len : 0, &app_tx, &app_rx, &stats, &tm) != KEM_SUCCESS){
     fprintf(stderr, "[publisher] handshake failed (iteration %d)\n", iteration);
     transport_close(fd);
     return 1;

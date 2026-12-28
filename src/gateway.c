@@ -105,7 +105,7 @@ int main(int argc, char **argv){
         timings_t tm;
         wire_stats_init(&stats);
         timings_init(&tm);
-        if(handshake_server(fd, kem_name, cred, cred_len, sk, &app_tx, &app_rx, &stats, &tm) != KEM_SUCCESS){
+        if(handshake_server(fd, kem_name, cred, cred_len, sk, NULL, &app_tx, &app_rx, &stats, &tm) != KEM_SUCCESS){
             fprintf(stderr, "[gateway] handshake failed (connection %ld)\n", i);
             transport_close(fd);
             continue;

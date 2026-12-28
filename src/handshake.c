@@ -73,19 +73,21 @@ static int ct_equal(const uint8_t *a, const uint8_t *b, size_t len){
     return diff == 0;
 }
 
-kem_status_t handshake_client(int fd, const char *auth_kem_name, const uint8_t *ca_pub, const uint8_t *early_data, size_t early_len, record_dir_t *app_tx, record_dir_t *app_rx, wire_stats_t *stats, timings_t *tm){
+kem_status_t handshake_client(int fd, const char *auth_kem_name, const uint8_t *ca_pub, const identity_t *client_id, const uint8_t *early_data, size_t early_len, record_dir_t *app_tx, record_dir_t *app_rx, wire_stats_t *stats, timings_t *tm){
     if(tm == NULL || app_tx == NULL || app_rx == NULL || (early_data == NULL && early_len > 0)) return KEM_ERROR;
+    if(client_id != NULL && (client_id->cred == NULL || client_id->sk == NULL)) return KEM_ERROR;
     kem_status_t ret = KEM_ERROR;
     kem_status_t t;
     uint64_t t0, t_start, c_start;
     ks_state_t st;
     uint8_t th[32];
     uint8_t c_hs[32], s_hs[32], c_ahs[32], s_ahs[32], c_ap[32], s_ap[32], c_vd[32], s_vd[32];
-    uint8_t ss_eph[32], ss_auth[32];
+    uint8_t ss_eph[32], ss_auth[32], ss_client[32];
     uint8_t msgbuf[16384];
     record_dir_t hs_tx, hs_rx, ahs_tx, ahs_rx;
     transcript_t tr;
     int tr_ok = 0;
+    int client_auth = 0;
     uint8_t type;
     const uint8_t *content;
     size_t content_len, total, written;
@@ -135,7 +137,14 @@ kem_status_t handshake_client(int fd, const char *auth_kem_name, const uint8_t *
     t = recv_encrypted(fd, &hs_rx, msgbuf, sizeof(msgbuf), &type, &content, &content_len, &tr);
     if(t != KEM_SUCCESS || type != WIRE_ENCRYPTED_EXTENSIONS || content_len != 0) goto cleanup;
     t = recv_encrypted(fd, &hs_rx, msgbuf, sizeof(msgbuf), &type, &content, &content_len, &tr);
-    if(t != KEM_SUCCESS || type != WIRE_SERVER_AUTH) goto cleanup;
+    if(t != KEM_SUCCESS) goto cleanup;
+    if(type == WIRE_CERT_REQUEST){
+        if(content_len != 0 || client_id == NULL) goto cleanup;
+        client_auth = 1;
+        t = recv_encrypted(fd, &hs_rx, msgbuf, sizeof(msgbuf), &type, &content, &content_len, &tr);
+        if(t != KEM_SUCCESS) goto cleanup;
+    }
+    if(type != WIRE_SERVER_AUTH) goto cleanup;
     t0 = metrics_now();
     t = credential_verify(content, content_len, ca_pub, &server_auth_pk, &server_auth_pk_len);
     tm->cred_verify_ns = metrics_now() - t0;
@@ -147,12 +156,27 @@ kem_status_t handshake_client(int fd, const char *auth_kem_name, const uint8_t *
     t = send_encrypted(fd, &hs_tx, WIRE_CLIENT_AUTH, auth_ct, kem_ct_len(auth), &tr, stats);
     if(t != KEM_SUCCESS) goto cleanup;
     t0 = metrics_now();
-    t = ks_stage_auth(&st, ss_auth, 32);
+    t = ks_stage_ahs(&st, ss_auth, 32);
     if(t == KEM_SUCCESS) t = transcript_get_hash(&tr, th);
     if(t == KEM_SUCCESS) t = ks_derive_secret(st.ahs, "c ahs traffic", th, c_ahs);
     if(t == KEM_SUCCESS) t = ks_derive_secret(st.ahs, "s ahs traffic", th, s_ahs);
     if(t == KEM_SUCCESS) t = record_init(&ahs_tx, c_ahs);
     if(t == KEM_SUCCESS) t = record_init(&ahs_rx, s_ahs);
+    tm->key_schedule_ns += metrics_now() - t0;
+    if(t != KEM_SUCCESS) goto cleanup;
+    if(client_auth){
+        t = send_encrypted(fd, &ahs_tx, WIRE_CLIENT_CRED, client_id->cred, client_id->cred_len, &tr, stats);
+        if(t != KEM_SUCCESS) goto cleanup;
+        t = recv_encrypted(fd, &ahs_rx, msgbuf, sizeof(msgbuf), &type, &content, &content_len, &tr);
+        if(t != KEM_SUCCESS || type != WIRE_SERVER_KEMENC || content_len != kem_ct_len(auth)) goto cleanup;
+        t0 = metrics_now();
+        t = kem_decaps(auth, client_id->sk, content, ss_client);
+        tm->auth_decaps_ns = metrics_now() - t0;
+        if(t != KEM_SUCCESS) goto cleanup;
+    }
+    t0 = metrics_now();
+    t = ks_stage_main(&st, client_auth ? ss_client : NULL, client_auth ? 32 : 0);
+    if(t == KEM_SUCCESS) t = transcript_get_hash(&tr, th);
     if(t == KEM_SUCCESS) t = ks_finished(st.ms, "client finished", th, c_vd);
     tm->key_schedule_ns += metrics_now() - t0;
     if(t != KEM_SUCCESS) goto cleanup;
@@ -194,6 +218,7 @@ cleanup:
     wc_ForceZero(s_vd, 32);
     wc_ForceZero(ss_eph, 32);
     wc_ForceZero(ss_auth, 32);
+    wc_ForceZero(ss_client, 32);
     record_clear(&hs_tx);
     record_clear(&hs_rx);
     record_clear(&ahs_tx);
@@ -211,7 +236,7 @@ cleanup:
     return ret;
 }
 
-kem_status_t handshake_server(int fd, const char *auth_kem_name, const uint8_t *cred, size_t cred_len, const uint8_t *auth_sk, record_dir_t *app_tx, record_dir_t *app_rx, wire_stats_t *stats, timings_t *tm){
+kem_status_t handshake_server(int fd, const char *auth_kem_name, const uint8_t *cred, size_t cred_len, const uint8_t *auth_sk, const uint8_t *client_ca_pub, record_dir_t *app_tx, record_dir_t *app_rx, wire_stats_t *stats, timings_t *tm){
     if(tm == NULL || cred == NULL || auth_sk == NULL || app_tx == NULL || app_rx == NULL) return KEM_ERROR;
     kem_status_t ret = KEM_ERROR;
     kem_status_t t;
@@ -219,22 +244,30 @@ kem_status_t handshake_server(int fd, const char *auth_kem_name, const uint8_t *
     ks_state_t st;
     uint8_t th[32];
     uint8_t c_hs[32], s_hs[32], c_ahs[32], s_ahs[32], c_ap[32], s_ap[32], c_vd[32], s_vd[32];
-    uint8_t ss_eph[32], ss_auth[32];
+    uint8_t ss_eph[32], ss_auth[32], ss_client[32];
     uint8_t msgbuf[16384];
     record_dir_t hs_tx, hs_rx, ahs_tx, ahs_rx;
     transcript_t tr;
     int tr_ok = 0;
+    int client_auth = (client_ca_pub != NULL);
     uint8_t type;
     const uint8_t *content;
     size_t content_len, total, written;
+    const uint8_t *client_pk;
+    size_t client_pk_len;
     kem_t *eph = NULL;
     kem_t *auth = NULL;
     uint8_t *eph_ct = NULL;
+    uint8_t *client_ct = NULL;
     eph = kem_open(EPHEMERAL_KEM);
     auth = kem_open(auth_kem_name);
     if(eph == NULL || auth == NULL) goto cleanup;
     eph_ct = malloc(kem_ct_len(eph));
     if(eph_ct == NULL) goto cleanup;
+    if(client_auth){
+        client_ct = malloc(kem_ct_len(auth));
+        if(client_ct == NULL) goto cleanup;
+    }
     if(transcript_init(&tr) != KEM_SUCCESS) goto cleanup;
     tr_ok = 1;
     c_start = metrics_cpu_now();
@@ -262,6 +295,10 @@ kem_status_t handshake_server(int fd, const char *auth_kem_name, const uint8_t *
     if(t != KEM_SUCCESS) goto cleanup;
     t = send_encrypted(fd, &hs_tx,  WIRE_ENCRYPTED_EXTENSIONS, NULL, 0, &tr, stats);
     if(t != KEM_SUCCESS) goto cleanup;
+    if(client_auth){
+        t = send_encrypted(fd, &hs_tx, WIRE_CERT_REQUEST, NULL, 0, &tr, stats);
+        if(t != KEM_SUCCESS) goto cleanup;
+    }
     t = send_encrypted(fd, &hs_tx,  WIRE_SERVER_AUTH, cred, cred_len, &tr, stats);
     if(t != KEM_SUCCESS) goto cleanup;
     t = recv_encrypted(fd, &hs_rx, msgbuf, sizeof(msgbuf), &type, &content, &content_len, &tr);
@@ -271,12 +308,31 @@ kem_status_t handshake_server(int fd, const char *auth_kem_name, const uint8_t *
     tm->auth_decaps_ns = metrics_now() - t0;
     if(t != KEM_SUCCESS) goto cleanup;
     t0 = metrics_now();
-    t = ks_stage_auth(&st, ss_auth, 32);
+    t = ks_stage_ahs(&st, ss_auth, 32);
     if(t == KEM_SUCCESS) t = transcript_get_hash(&tr, th);
     if(t == KEM_SUCCESS) t = ks_derive_secret(st.ahs, "c ahs traffic", th, c_ahs);
     if(t == KEM_SUCCESS) t = ks_derive_secret(st.ahs, "s ahs traffic", th, s_ahs);
     if(t == KEM_SUCCESS) t = record_init(&ahs_tx, s_ahs);
     if(t == KEM_SUCCESS) t = record_init(&ahs_rx, c_ahs);
+    tm->key_schedule_ns += metrics_now() - t0;
+    if(t != KEM_SUCCESS) goto cleanup;
+    if(client_auth){
+        t = recv_encrypted(fd, &ahs_rx, msgbuf, sizeof(msgbuf), &type, &content, &content_len, &tr);
+        if(t != KEM_SUCCESS || type != WIRE_CLIENT_CRED) goto cleanup;
+        t0 = metrics_now();
+        t = credential_verify(content, content_len, client_ca_pub, &client_pk, &client_pk_len);
+        tm->cred_verify_ns = metrics_now() - t0;
+        if(t != KEM_SUCCESS || client_pk_len != kem_pk_len(auth)) goto cleanup;
+        t0 = metrics_now();
+        t = kem_encaps(auth, client_pk, client_ct, ss_client);
+        tm->auth_encaps_ns = metrics_now() - t0;
+        if(t != KEM_SUCCESS) goto cleanup;
+        t = send_encrypted(fd, &ahs_tx, WIRE_SERVER_KEMENC, client_ct, kem_ct_len(auth), &tr, stats);
+        if(t != KEM_SUCCESS) goto cleanup;
+    }
+    t0 = metrics_now();
+    t = ks_stage_main(&st, client_auth ? ss_client : NULL, client_auth ? 32 : 0);
+    if(t == KEM_SUCCESS) t = transcript_get_hash(&tr, th);
     if(t == KEM_SUCCESS) t = ks_finished(st.ms, "client finished", th, c_vd);
     tm->key_schedule_ns += metrics_now() - t0;
     if(t != KEM_SUCCESS) goto cleanup;
@@ -321,8 +377,10 @@ cleanup:
     }
     wc_ForceZero(ss_auth, 32);
     wc_ForceZero(ss_eph, 32);
+    wc_ForceZero(ss_client, 32);
     kem_close(eph);
     kem_close(auth);
     free(eph_ct);
+    free(client_ct);
     return ret;
 }

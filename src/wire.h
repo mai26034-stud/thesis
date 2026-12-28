@@ -10,7 +10,10 @@ typedef enum{
      WIRE_SERVER_AUTH = 3,
      WIRE_CLIENT_AUTH = 4,
      WIRE_FINISHED = 5,
-     WIRE_ENCRYPTED_EXTENSIONS = 6
+     WIRE_ENCRYPTED_EXTENSIONS = 6,
+     WIRE_CERT_REQUEST = 7,
+     WIRE_CLIENT_CRED = 8,
+     WIRE_SERVER_KEMENC = 9
 } wire_msg_type_t;
 
 typedef struct{

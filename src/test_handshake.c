@@ -45,7 +45,7 @@ static int one_handshake(const char *auth_kem_name, uint16_t port, const uint8_t
         wire_stats_init(&stats);
         timings_t tm;
         timings_init(&tm);
-        kem_status_t r = handshake_server(fd, auth_kem_name, cred, cred_len, srv_sk, &app_tx, &app_rx, &stats, &tm);
+        kem_status_t r = handshake_server(fd, auth_kem_name, cred, cred_len, srv_sk, NULL, &app_tx, &app_rx, &stats, &tm);
         if(r != KEM_SUCCESS){
             fprintf(stderr, "[%s] Server handshake failed.\n", auth_kem_name);
             transport_close(fd);
@@ -82,7 +82,7 @@ static int one_handshake(const char *auth_kem_name, uint16_t port, const uint8_t
     timings_t tm;
     timings_init(&tm);
     const uint8_t ping[4] = {'p','i','n','g'};
-    if(handshake_client(fd, auth_kem_name, ca_pub, ping, 4, &app_tx, &app_rx, &stats, &tm) != KEM_SUCCESS){
+    if(handshake_client(fd, auth_kem_name, ca_pub, NULL, ping, 4, &app_tx, &app_rx, &stats, &tm) != KEM_SUCCESS){
         fprintf(stderr, "[%s] Client handshake failed.\n", auth_kem_name);
         ok = 1;
     } else{
