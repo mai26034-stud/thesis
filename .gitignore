@@ -20,3 +20,4 @@ src/gateway_baseline
 src/publisher_baseline
 results/
 src/vg*.txt
+__pycache__/
