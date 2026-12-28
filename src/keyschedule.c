@@ -123,8 +123,23 @@ kem_status_t ks_stage_ahs(ks_state_t *st, const uint8_t *ss_auth, size_t ss_auth
      return r;
 }
 
-kem_status_t ks_stage_auth(ks_state_t *st, const uint8_t *ss_auth, size_t ss_auth_len){
+kem_status_t ks_stage_main(ks_state_t *st, const uint8_t *ss_client, size_t ss_client_len){
+     if(st == NULL || (ss_client == NULL && ss_client_len > 0)) return KEM_ERROR;
+     uint8_t zeros[32] = {0};
+     uint8_t th0[32], dahs[32];
+     const uint8_t *ikm = (ss_client != NULL) ? ss_client : zeros;
+     size_t ikm_len = (ss_client != NULL) ? ss_client_len : sizeof(zeros);
+     kem_status_t r = empty_hash(th0);
+     if(r == KEM_SUCCESS) r = ks_derive_secret(st->ahs, "derived", th0, dahs);
+     if(r == KEM_SUCCESS) r = ks_extract(dahs, 32, ikm, ikm_len, st->ms);
+     wc_ForceZero(dahs, 32);
+     return r;
+}
 
+kem_status_t ks_stage_auth(ks_state_t *st, const uint8_t *ss_auth, size_t ss_auth_len){
+    kem_status_t r = ks_stage_ahs(st, ss_auth, ss_auth_len);
+     if(r == KEM_SUCCESS) r = ks_stage_main(st, NULL, 0);
+     return r;
 }
 
 void ks_state_clear(ks_state_t *st){
