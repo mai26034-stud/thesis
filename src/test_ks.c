@@ -379,7 +379,7 @@ static int test_stage_mutual(void){
     transcript_init(&te);
     r = transcript_get_hash(&te, th0);
     if(r == KEM_SUCCESS) r = ks_derive_secret(b.ahs, "derived", th0, dahs);
-    if(r == KEM_SUCCESS) r = ks_exctract(dahs, 32, ssc, 32, ms_c);
+    if(r == KEM_SUCCESS) r = ks_extract(dahs, 32, ssc, 32, ms_c);
     failures += ks_check("main(ss_client)", r, b.ms, ms_c, 32);
     transcript_free(&te);
     ks_state_clear(&a);
