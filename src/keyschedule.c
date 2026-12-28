@@ -119,7 +119,7 @@ kem_status_t ks_stage_ahs(ks_state_t *st, const uint8_t *ss_auth, size_t ss_auth
      kem_status_t r = empty_hash(th0);
      if(r == KEM_SUCCESS) r = ks_derive_secret(st->hs, "derived", th0, dhs);
      if(r == KEM_SUCCESS) r = ks_extract(dhs, 32, ss_auth, ss_auth_len, st->ahs);
-     wc_ForceZero(dahs, 32);
+     wc_ForceZero(dhs, 32);
      return r;
 }
 
