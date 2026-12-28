@@ -351,6 +351,11 @@ static int test_stage_chain(void){
     return failures;
 }
 
+static int test_stage_mutual(void){
+    ks_state_t a,b;
+    uint8_t 
+}
+
 static int test_finished_8448(void){
     int failures = 0;
     uint8_t out[32];
