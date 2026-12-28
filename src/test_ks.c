@@ -106,6 +106,7 @@ static int test_ks_sensitive(void);
 static int test_rfc8448(void);
 static int test_stage_8448(void);
 static int test_stage_chain(void);
+static int test_stage_mutual(void);
 static int test_finished_8448(void);
 
 int main(void){
@@ -118,6 +119,7 @@ int main(void){
     number_of_failures += test_rfc8448();
     number_of_failures += test_stage_8448();
     number_of_failures += test_stage_chain();
+    number_of_failures += test_stage_mutual();
     number_of_failures += test_finished_8448();
     
     return number_of_failures;
@@ -353,7 +355,37 @@ static int test_stage_chain(void){
 
 static int test_stage_mutual(void){
     ks_state_t a,b;
-    uint8_t 
+    uint8_t eph[32], auth[32], ssc[32];
+    uint8_t th0[32], dahs[32], ms_c[32];
+    transcript_t te;
+    int failures = 0;
+    memset(eph, 0xAA, 32);
+    memset(auth, 0xBB, 32);
+    memset(ssc, 0xCC, 32);
+    kem_status_t r = ks_stage_handshake(&a, eph, 32);
+    if(r == KEM_SUCCESS) r = ks_stage_auth(&a, auth, 32);
+    kem_status_t r2 = ks_stage_handshake(&b, eph, 32)
+    if(r2 == KEM_SUCCESS) r2 = ks_stage_ahs(&b, auth, 32);
+    if(r2 == KEM_SUCCESS) r2 = ks_stage_ahs(&b, NULL, 0);
+    if(r != KEM_SUCCESS || r2 != KEM_SUCCESS) failures++;
+    failures += ks_check("ahs + main(0) == auth (ahs)", KEM_SUCCESS, b.ahs, a.ahs, 32);
+    failures += ks_check("ahs + main(0) == auth (ms)", KEM_SUCCESS, b.ms, a.ms, 32);
+    r = ks_stage_main(&b, ssc, 32);
+    if(r != KEM_SUCCESS) failures++;
+    if(memcmp(b.ms, a.ms, 32) == 0){
+        fprintf(stderr, "[stage-mutual] ms with ss_client equals ms without\n");
+        failures++;
+    }
+    transcript_init(&te);
+    r = transcript_get_hash(&te, th0);
+    if(r != KEM_SUCCESS) r = ks_derive_secret(b.ahs, "derived", th0, dahs);
+    if(r != KEM_SUCCESS) r = ks_exctract(dahs, 32, ssc, 32, ms_c);
+    failures += ks_check("main(ss_client)", r, b.ms, ms_c, 32);
+    transcript_free(&te);
+    ks_state_clear(&a);
+    ks_state_clear(&b);
+    if(failures == 0) printf("[stage-mutual] OK\n");
+    return failures;
 }
 
 static int test_finished_8448(void){
