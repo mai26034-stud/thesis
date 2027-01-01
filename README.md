@@ -2,11 +2,11 @@
 
 Prototype implementation for the MSc thesis *"Post-Quantum and Hybrid KEM Authentication for TLS-Secured IoT Messaging: A Prototype-Based Performance Evaluation on Raspberry Pi"*, MSc in Applied Informatics, University of Macedonia.
 
-The prototype implements a KEM-based server authentication for TLS 1.3, following the AuthKEM design (draft-celi-wiggers-tls-authkem), and compares it with a classical, signature-based TLS 1.3 handshake. Both are integrated into an MQTT telemetry pipeline (publisher, gateway, Mosquitto broker), so that the cost of authentication is measured inside a complete IoT application.
+The prototype implements KEM-based authentication for TLS 1.3 (server-only and mutual), following the AuthKEM design (draft-celi-wiggers-tls-authkem), and compares it with a classical, signature-based TLS 1.3 handshake. Both are integrated into an MQTT telemetry pipeline (publisher, gateway, Mosquitto broker), so that the cost of authentication is measured inside a complete IoT application.
 
 ## Compared configurations
 
-| Configuration | Server authentication | Library |
+| Configuration | Authentication | Library |
 |---|---|---|
 | ML-KEM-768 | KEM (FIPS 203) | liboqs |
 | HQC-3 | KEM | liboqs |
@@ -14,6 +14,8 @@ The prototype implements a KEM-based server authentication for TLS 1.3, followin
 | Baseline | TLS 1.3, X25519 key exchange, ECDSA certificates | wolfSSL |
 
 In the three AuthKEM configurations, the ephemeral key exchange is X25519, with only the authentication KEM changing. The server's long-term KEM public key is carried in a credential signed by a test CA (Certificate Authority).
+
+Every configuration can also run with mutual authentication. The client then uses the same mechanism as the server: a KEM credential in the AuthKEM configurations, an ECDSA certificate in the baseline.
 
 ## Handshake (AuthKEM, server-only authentication)
 
@@ -34,6 +36,27 @@ ClientHello (ephemeral pk)          ------->
 - Finished keys are derived from the Main Secret.
 - The client sends its first application data (the MQTT CONNECT) right after its own Finished, before the server's Finished, as the draft allows. This data is implicitly authenticated: only the holder of the server's KEM private key can decrypt it. Explicit server authentication completes when the server's Finished is verified.
 - Record protection: TLS 1.3 record layer with AES-128-GCM (TLS_AES_128_GCM_SHA256), the same cipher suite pinned in the baseline.
+
+## Handshake (AuthKEM, mutual authentication)
+
+```
+Client                                             Server
+ClientHello (ephemeral pk)         ------->
+                                   <-------    ServerHello (ephemeral ct)
+                                   <-------    {EncryptedExtensions}
+                                   <-------    {CertificateRequest}
+                                   <-------    {Certificate}
+{KEMEncapsulation}                 ------->
+{Certificate}                      ------->
+                                   <-------    {KEMEncapsulation}
+{Finished}                         ------->
+[Application Data]                 ------->
+                                   <-------    {Finished}
+```
+
+- The server encapsulates to the client's KEM public key. The resulting shared secret is mixed into the Main Secret, so that only the holder of the client's KEM private key can compute the Finished message.
+- The client has to wait for the server's ciphertext before it can send its Finished. Mutual authentication therefore costs one more round trip in AuthKEM, but none in the baseline, where the client signs right away.
+- Each side also checks the identity in the peer's credential (`gateway`, `D001`), not only the CA signature. Otherwise, any device with a valid credential could impersonate the gateway.
 
 ## Measurement pipeline
 
@@ -58,14 +81,14 @@ src/
   record.c                TLS 1.3 record protection (AES-128-GCM)
   channel.c               record-protected send/receive over a socket
   wire.c                  message framing
-  credential.c            CA-signed server credential
+  credential.c            CA-signed credentials (server and client), identity check
   handshake.c             AuthKEM client and server handshake
   transport.c             TCP transport
   metrics.c               timing, CPU time, memory and byte counters, CSV output
   files.c                 reading and writing key files
   baseline.c              classical TLS 1.3 baseline (wolfSSL)
   mqtt.c                  MQTT 3.1.1 packet encoding and parsing
-  provision.c             generates the test CA, the server credentials and the KEM keys
+  provision.c             generates the test CA, the server and client credentials, and the KEM keys
   gateway.c               AuthKEM gateway (relays MQTT to Mosquitto)
   publisher.c             AuthKEM publisher (MQTT client)
   gateway_baseline.c      baseline gateway
@@ -95,7 +118,7 @@ cd ..
 src/provision keys
 ```
 
-`provision` writes the CA public key (`ca.pub`) and, for each AuthKEM configuration, the server credential (`<KEM>.cred`) and the KEM private key (`<KEM>.sk`).
+`provision` writes the CA public key (`ca.pub`) and, for each AuthKEM configuration, the server credential (`<KEM>.cred`) and the KEM private key (`<KEM>.sk`), together with those of the device D001 (`<KEM>-client.cred`, `<KEM>-client.sk`).
 
 ## Tests
 
@@ -108,8 +131,8 @@ src/provision keys
 | `./test_transport` | TCP transport |
 | `./test_mqtt` | MQTT packet encoding and parsing |
 | `./mqtt_smoke` | CONNECT / PUBLISH / PUBACK / DISCONNECT against Mosquitto on localhost:1883 |
-| `./test_handshake` | AuthKEM handshakes over loopback for all three configurations, with early data; prints CSV |
-| `./test_baseline` | Classical TLS 1.3 handshakes over loopback; prints CSV |
+| `./test_handshake` | AuthKEM handshakes over loopback for all three configurations, server-only and mutual, with early data; credentials with a wrong CA or a wrong identity are rejected; prints CSV |
+| `./test_baseline` | Classical TLS 1.3 handshakes over loopback, server-only and mutual; a missing client certificate and wrong names are rejected; prints CSV |
 
 Each test prints its result and exits with the number of failures (0 failures for success).
 
@@ -124,12 +147,13 @@ Requirements: Mosquitto listening on localhost:1883 (on the gateway machine), th
 | Variable | Default | Meaning |
 |---|---|---|
 | `ROUNDS` | 10 | number of rounds |
-|`WARMUP` | 2 | warm-up connections per configuration and round (excluded from analysis) |
+| `WARMUP` | 2 | warm-up connections per configuration and round (excluded from analysis) |
 | `PER_ROUND` | 10 | measured connections per configuration and round |
 | `PORT` | 19500 | gateway port |
 | `TIMEOUT` | 300 | time limit per program run (seconds) |
 | `NETIF` | lo | network interface (recorded in meta.txt) |
 | `NOED` | 0 | 1 adds the ablation configurations without early data |
+| `MUTUAL` | 0 | 1 adds the configurations with mutual authentication |
 | `GW_HOST` | empty | empty: everything runs locally; `user@host`: the gateway runs on that machine via ssh |
 | `GW_ADDR` | host of `GW_HOST` | address the publisher connects to |
 | `GW_ROOT` | thesis | repository folder on the gateway machine (relative to home) |
@@ -167,6 +191,10 @@ Run from the publisher machine. Requirements: ssh login without a password (`ssh
 
 With `NOED=1`, the configurations `ML-KEM-768-noed`, `HQC-3-noed` and `X-Wing-noed` are added to each round. In these, the publisher sends CONNECT only after the server's Finished, so the cost of waiting for explicit server authentication can be measured. The baseline has no such variant, since TLS 1.3 already waits for the server's Finished. In the `-noed` configurations, `client_ready_ns` marks when the keys are ready, not when data is sent; the comparison uses `puback_ns`.
 
+### Mutual Authentication
+
+With `MUTUAL=1`, the configurations `ML-KEM-768-mutual`, `HQC-3-mutual`, `X-Wing-mutual` and `baseline-mutual` are added to each round. `plots.py` then also writes `bytes_mutual.png` and one `mutual_<profile>.png` per profile, which compares server-only with mutual authentication.
+
 ### Analysis
 
 ```
@@ -178,7 +206,7 @@ Final measurements are taken on a Raspberry Pi; results from development machine
 
 ## Status
 
-- Done: KEM layer, key schedule, record layer, AuthKEM handshake with early application data, classical baseline, MQTT pipeline (gateway and publisher), experiment harness (interleaved rounds, network emulation, two-machine mode, early-data ablation), analysis and figures. Memory checked with Valgrind on success and failure paths.
+- Done: KEM layer, key schedule, record layer, AuthKEM handshake with early application data, mutual authentication, classical baseline, MQTT pipeline (gateway and publisher), experiment harness (interleaved rounds, network emulation, two-machine mode, early-data ablation, mutual configurations), analysis and figures. Memory checked with Valgrind on success and failure paths.
 - Remaining: measurements on the Raspberry Pi testbed; integration with the VO/CVO scenario.
 
 ## Test certificates and keys

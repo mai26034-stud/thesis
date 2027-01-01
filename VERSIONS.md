@@ -73,14 +73,16 @@ The baseline pins in code (baseline.c, both sides):
 - wolfSSL was built without the --enable-keylog-export option, and thus, no key-log file I/O occurs inside the timed handshake.
 - All reported measurements use the configuration recorded in this file.
 - TCP_NODELAY is set on every connection (AuthKEM and baseline), so that Nagle's algorithm combined with delayed ACKs does not add latency to flights of consecutive messages.
-- Server credential (AuthKEM): id_len(2) | identity | pk_len(2) | KEM public key | sig_len(2) | signature. The signature is ECDSA P-256 with SHA-256 (DER, at most 72 bytes) by a test CA, the same signature algorithm as the baseline certificates. The CA signature therefore remains classical in all configurations.
+- Credential (AuthKEM, server and client): id_len(2) | identity | pk_len(2) | KEM public key | sig_len(2) | signature. The signature is ECDSA P-256 with SHA-256 (DER, at most 72 bytes) by a test CA, the same signature algorithm as the baseline certificates. The CA signature therefore remains classical in all configurations.
+- Peer identity: after the CA signature, credential_verify compares the identity in the credential with the expected one (`gateway` on the client, `D001` on the server). The baseline does the same with wolfSSL_check_domain_name (`localhost`, `D001.local`); wolfSSL accepts only fully qualified names or `localhost`, which is why the client certificate uses `D001.local`.
+- Client certificate (baseline): X.509 version 3 with basicConstraints CA:FALSE, as the wolfSSL server rejects version 1 client certificates. The server certificate is version 1. The client certificate is therefore larger (379 bytes instead of 293, DER).
 - Transcript hash: a running SHA-256 state, updated once per message. key_schedule_ns covers HKDF, HMAC and the transcript hash finalization. Hashing of each message is included only in total_ns.
 - Baseline custom I/O callbacks (baseline.c): recv() returning 0 is mapped to WOLFSSL_CBIO_ERR_CONN_CLOSE, and errno values to the WOLFSSL_CBIO_ERR_* codes of wolfssl/error-ssl.h. Returning 0 instead made wolfSSL retry forever after the peer closed the connection.
 - Early application data: the AuthKEM publisher sends the MQTT CONNECT right after its own Finished (draft-06). The early-data ablation (`-noed` configurations) sends it after the server's Finished instead.
 - The gateway serves one connection at a time.
 
 ## Specification conformance
-- AuthKEM handshake: draft-celi-wiggers-tls-authkem-06. Revision -07 (May of 2026) is a version bump only, according to its changelog, with the implication being that the implementation applies to both.
+- AuthKEM handshake: draft-celi-wiggers-tls-authkem-06. Revision -07 (May of 2026) is a version bump only, according to its changelog, with the implication being that the implementation applies to both. Mutual authentication follows the client-authentication flow of the same draft; the shared secret of the client's KEM is the input of the Main Secret.
 - X-Wing: construction of Barbosa et al. 2024 (IACR CiC 1(1), Definition 8), as cited in the thesis declaration. The label is first, and the KeyGen is seedless. Later IETF X-Wing drafts (from version -05 and onwards) do place the label last and derive the keys from a seed. These variants were not used in this thesis.
 - ML-KEM-768: FIPS 203 (liboqs docs/algorithms/kem/ml_kem.yml, spec-version: ML-KEM; upstream: mlkem-native).
 - HQC-3: HQC specification version 2025-08-22 (liboqs docs/algorithms/kem/hqc.yml, spec-version).
@@ -107,6 +109,7 @@ The baseline pins in code (baseline.c, both sides):
 - 2026-11-18, commit 69f3a73, `valgrind --leak-check=full`:
 - test_handshake (all processes, including the forked server): 0 errors; 0 bytes definitely or indirectly lost.
 - Failure path (gateway ML-KEM-768, publisher HQC-3; the handshake fails on both sides): "All heap blocks were freed", 0 errors, on both sides.
+- 2027-01-02, commit 1d94808, all processes: test_handshake and test_baseline, server-only and mutual, including the rejected credentials and certificates: 0 errors, 0 bytes lost.
 
 ## Raspberry Pi
 To be filled in when the testbed is set up.
