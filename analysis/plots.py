@@ -13,6 +13,7 @@ COLOR = {"baseline": "#52514e", "ML-KEM-768": "#2a78d6", "X-Wing": "#eb6834", "H
 INK, MUTED, GRID, AXIS = "#0b0b0b", "#52514e", "#e1e0d9", "#c3c2b7"
 REC_OVERHEAD = 27
 BASELINE_AUTH = 293 + 71
+BASELINE_CLIENT_AUTH = 379 + 71
 
 plt.rcParams.update({
   "font.size": 9, "axes.edgecolor": AXIS, "axes.labelcolor": MUTED,
@@ -27,6 +28,9 @@ def load(path):
 
 def med(df, config, role, col):
   return df[(df["config"] == config) & (df["role"] == role)][col].median()
+
+def has_mutual(df):
+  return df["config"].str.endswith("-mutual").any()
 
 def log_axis(axis):
   axis.set_major_locator(LogLocator(subs=(1, 2, 5)))
@@ -67,15 +71,16 @@ def cpu(df, out):
   ax.legend(frameon=False, ncol=2, loc="lower left", bbox_to_anchor=(0, 1))
   fig.savefig(out)
   plt.close(fig)
-  
-def handshake_bytes(df, out):
+
+def handshake_bytes(df, suffix, out):
   auth, rest = [], []
+  mutual = (suffix == "-mutual")
   for c in ORDER:
-    total = med(df, c, "gateway", "bytes_total") + med(df, c, "publisher", "bytes_total")
+    total = med(df, c + suffix, "gateway", "bytes_total") + med(df, c + suffix, "publisher", "bytes_total")
     if c == "baseline":
-      a = BASELINE_AUTH
+      a = BASELINE_AUTH + (BASELINE_CLIENT_AUTH if mutual else 0)
     else:
-      a = (med(df, c, "gateway", "bytes_server_auth") - REC_OVERHEAD + med(df, c, "publisher", "bytes_client_auth") - REC_OVERHEAD)
+      a = med(df, c + suffix, "gateway", "bytes_server_auth") + med(df, c + suffix, "publisher", "bytes_client_auth") - REC_OVERHEAD * (4 if mutual else 2)
     auth.append(a)
     rest.append(total - a)
   fig, ax = plt.subplots(figsize=(5.5, 2.4))
@@ -117,6 +122,25 @@ def ablation(name, df, out):
   fig.savefig(out)
   plt.close(fig)
 
+def mutual_cost(name, df, out):
+  fig, ax = plt.subplots(figsize=(5.5, 2.4))
+  y = list(range(len(ORDER)))
+  server = [med(df, c, "publisher", "puback_ns")/1e6 for c in ORDER]
+  mutual = [med(df, c + "-mutual", "publisher", "puback_ns")/1e6 for c in ORDER]
+  ax.hlines(y, server, mutual, color=AXIS, linewidth=2, zorder=1)
+  ax.scatter(server, y, s=45, color=INK, label="server-only", zorder=3)
+  ax.scatter(mutual, y, s=45, facecolor="white", edgecolor=INK, label="mutual", zorder=3)
+  for i in y:
+    ax.annotate(f"{mutual[i] - server[i]:+.1f} ms", (max(server[i], mutual[i]), i), xytext=(7, 0), textcoords="offset points", va="center", color=INK)
+  ax.margins(x=0.15)
+  ax.set_yticks(y, ORDER)
+  ax.set_ylim(len(ORDER) - 0.5, -0.5)
+  ax.grid(axis="y", visible=False)
+  ax.set_xlabel(f"connect to PUBACK, median (ms), {name}")
+  ax.legend(frameon=False, ncol=2, loc="lower left", bbox_to_anchor=(0, 1))
+  fig.savefig(out)
+  plt.close(fig)
+
 def main():
   if len(sys.argv) < 3:
     sys.exit("usage: plots.py <out_dir> <profile>=<raw.csv> [<profile>=<raw.csv> ...]")
@@ -131,10 +155,14 @@ def main():
   latency(profiles, "client_ready_ns", "client ready (ms, log scale)", os.path.join(out, "client_ready.png"))
   latency(profiles, "puback_ns", "connect to PUBACK (ms, log scale)", os.path.join(out, "puback.png"))
   cpu(profiles[0][1], os.path.join(out, "cpu.png"))
-  handshake_bytes(profiles[0][1], os.path.join(out, "bytes.png"))
+  handshake_bytes(profiles[0][1], "", os.path.join(out, "bytes.png"))
+  if has_mutual(profiles[0][1]):
+    handshake_bytes(profiles[0][1], "-mutual", os.path.join(out, "bytes_mutual.png"))
   for name, df in profiles:
     if df["config"].str.endswith("-noed").any():
       ablation(name, df, os.path.join(out, f"ablation_{name}.png"))
+    if has_mutual(df):
+      mutual_cost(name, df, os.path.join(out, f"mutual_{name}.png"))
   print(f"figures written to {out}")
 
 if __name__ == "__main__":

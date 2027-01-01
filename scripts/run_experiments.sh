@@ -14,6 +14,7 @@ GW_ADDR=${GW_ADDR:-127.0.0.1}
 GW_ROOT=${GW_ROOT:-thesis}
 GW_NETIF=${GW_NETIF:-$NETIF}
 NOED=${NOED:-0}
+MUTUAL=${MUTUAL:-0}
 LABEL=${1:-$(date +%Y%m%d-%H%M%S)}
 
 cd "$(dirname "$0")/.." || exit 1
@@ -23,6 +24,9 @@ OUT="$ROOT/results/$LABEL"
 CONFIGS=("ML-KEM-768" "HQC-3" "X-Wing" "baseline")
 if [ "$NOED" = "1" ]; then
      CONFIGS+=("ML-KEM-768-noed" "HQC-3-noed" "X-Wing-noed")
+fi
+if [ "$MUTUAL" = "1" ]; then
+     CONFIGS+=("ML-KEM-768-mutual" "HQC-3-mutual" "X-Wing-mutual" "baseline-mutual")
 fi
 TOTAL=$((WARMUP + PER_ROUND))
 SSH_OPTS=(-o BatchMode=yes -o ControlMaster=auto -o ControlPath=/tmp/thesis-ssh-%C -o ControlPersist=120)
@@ -80,7 +84,7 @@ mkdir -p "$OUT"
           echo "gateway governor: $(gw "cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo n/a")"
           echo "gateway qdisc: $(gw "tc qdisc show dev $GW_NETIF 2>/dev/null" | tr '\n' ';')"
      fi
-     echo "rounds=$ROUNDS warmup=$WARMUP per_round=$PER_ROUND port=$PORT timeout=$TIMEOUT noed=$NOED"
+     echo "rounds=$ROUNDS warmup=$WARMUP per_round=$PER_ROUND port=$PORT timeout=$TIMEOUT noed=$NOED mutual=$MUTUAL"
 } > "$OUT/meta.txt"
 
 wait_port(){
@@ -107,6 +111,8 @@ for round in $(seq 1 "$ROUNDS"); do
      for cfg in $(shuf -e "${CONFIGS[@]}"); do
           if [ "$cfg" = "baseline" ]; then
                gw "timeout $TIMEOUT src/gateway_baseline $PORT certs $TOTAL" > "$GW_CSV" 2>> "$OUT/errors.log" &
+          elif [ "$cfg" = "baseline-mutual" ]; then
+               gw "timeout $TIMEOUT src/gateway_baseline $PORT certs $TOTAL mutual" > "$GW_CSV" 2>> "$OUT/errors.log" &
           else
                gw "timeout $TIMEOUT src/gateway ${cfg%-noed} $PORT keys $TOTAL" > "$GW_CSV" 2>> "$OUT/errors.log" &
           fi
@@ -120,8 +126,10 @@ for round in $(seq 1 "$ROUNDS"); do
           fi
           if [ "$cfg" = "baseline" ]; then
                timeout "$TIMEOUT" "$BIN/publisher_baseline" "$GW_ADDR" "$PORT" "$ROOT/certs/ca-cert.pem" "$TOTAL" > "$PUB_CSV" 2>> "$OUT/errors.log"
+          elif [ "$cfg" = "baseline-mutual" ]; then
+               timeout "$TIMEOUT" "$BIN/publisher_baseline" "$GW_ADDR" "$PORT" "$ROOT/certs/ca-cert.pem" "$TOTAL" "$ROOT/certs" > "$PUB_CSV" 2>> "$OUT/errors.log"
           else
-               timeout "$TIMEOUT" "$BIN/publisher" "$cfg" "$GW_ADDR" "$PORT" "$ROOT/keys/ca.pub" "$TOTAL" > "$PUB_CSV" 2>> "$OUT/errors.log"
+               timeout "$TIMEOUT" "$BIN/publisher" "$cfg" "$GW_ADDR" "$PORT" "$ROOT/keys/ca.pub" "$TOTAL" "$ROOT/keys" > "$PUB_CSV" 2>> "$OUT/errors.log"
           fi
           pub_rc=$?
           if [ "$pub_rc" -ne 0 ]; then

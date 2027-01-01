@@ -19,6 +19,7 @@ time_cols = ["eph_keypair_ns", "eph_encaps_ns", "eph_decaps_ns", "cred_verify_ns
 AUTHKEM_RECORD_OVERHEAD = 5 + 1 + 16 + 5
 ECDSA_P256_SIG = 71
 SERVER_CERT = os.path.join(HERE, "..", "certs", "server-cert.pem")
+CLIENT_CERT = os.path.join(HERE, "..", "certs", "client-cert.pem")
 
 def der_len_from_pem(path):
     with open(path) as f:
@@ -57,6 +58,7 @@ print(mem)
 side = df["role"].map({"client": "client", "publisher": "client", "server": "server", "gateway": "server"})
 b = df.assign(side=side).groupby(["config", "side"])[["bytes_total","bytes_client_auth","bytes_server_auth"]].median()
 cert_der = der_len_from_pem(SERVER_CERT)
+client_cert_der = der_len_from_pem(CLIENT_CERT)
 
 rows = []
 for cfg in sorted(df["config"].unique()):
@@ -65,12 +67,16 @@ for cfg in sorted(df["config"].unique()):
         s_tot = b.loc[(cfg,"server"),"bytes_total"]
     except KeyError:
         continue
-    if cfg == "baseline":
+    mutual = "-mutual" in cfg
+    if cfg.startswith("baseline"):
         auth = cert_der + ECDSA_P256_SIG
+        if mutual:
+             auth += client_cert_der + ECDSA_P256_SIG
         source = "computed"
     else:
-        c_auth = b.loc[(cfg,"client"),"bytes_client_auth"] - AUTHKEM_RECORD_OVERHEAD
-        s_auth = b.loc[(cfg,"server"),"bytes_server_auth"] - AUTHKEM_RECORD_OVERHEAD
+        overhead = AUTHKEM_RECORD_OVERHEAD * (2 if mutual else 1)
+        c_auth = b.loc[(cfg,"client"),"bytes_client_auth"] - overhead
+        s_auth = b.loc[(cfg,"server"),"bytes_server_auth"] - overhead
         auth = c_auth + s_auth
         source = "measured"
     total =c_tot + s_tot
