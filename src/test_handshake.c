@@ -12,6 +12,10 @@
 #include "channel.h"
 #define WARMUP 3
 #define ITERATIONS 30
+#define SERVER_NAME "test-server"
+#define CLIENT_NAME "test-client"
+
+enum{ REJECT_NONE, REJECT_CA, REJECT_CLIENT_NAME, REJECT_SERVER_NAME};
 
 static int pong_client(int fd, record_dir_t *rx){
     uint8_t buf[64];
@@ -45,7 +49,7 @@ static int one_handshake(const char *auth_kem_name, const char *label, uint16_t 
         wire_stats_init(&stats);
         timings_t tm;
         timings_init(&tm);
-        kem_status_t r = handshake_server(fd, auth_kem_name, cred, cred_len, srv_sk, client_ca_pub, &app_tx, &app_rx, &stats, &tm);
+        kem_status_t r = handshake_server(fd, auth_kem_name, cred, cred_len, srv_sk, client_ca_pub, CLIENT_NAME, &app_tx, &app_rx, &stats, &tm);
         if(r != KEM_SUCCESS){
             fprintf(stderr, "[%s] Server handshake failed.\n", label);
             transport_close(fd);
@@ -82,7 +86,7 @@ static int one_handshake(const char *auth_kem_name, const char *label, uint16_t 
     timings_t tm;
     timings_init(&tm);
     const uint8_t ping[4] = {'p','i','n','g'};
-    if(handshake_client(fd, auth_kem_name, ca_pub, client_id, ping, 4, &app_tx, &app_rx, &stats, &tm) != KEM_SUCCESS){
+    if(handshake_client(fd, auth_kem_name, ca_pub, SERVER_NAME, client_id, ping, 4, &app_tx, &app_rx, &stats, &tm) != KEM_SUCCESS){
         fprintf(stderr, "[%s] Client handshake failed.\n", label);
         ok = 1;
     } else{
@@ -104,13 +108,14 @@ static int one_handshake(const char *auth_kem_name, const char *label, uint16_t 
     return ok;
 }
 
-static int run_handshake(const char *auth_kem_name, uint16_t port, int mutual, int wrong_ca){
+static int run_handshake(const char *auth_kem_name, uint16_t port, int mutual, int reject){
     uint8_t ca_pub[CA_PUB_LEN], ca_priv[CA_PRIV_LEN];
     uint8_t other_pub[CA_PUB_LEN], other_priv[CA_PRIV_LEN];
     uint8_t cred[16384], cli_cred[16384];
     size_t cred_len = 0, cli_cred_len = 0;
-    const uint8_t srv_identity[] = "test-server";
-    const uint8_t cli_identity[] = "test-client";
+    const char *srv_name = (reject == REJECT_SERVER_NAME) ? CLIENT_NAME : SERVER_NAME;
+    const char *cli_name = (reject == REJECT_CLIENT_NAME) ? "other-device" : CLIENT_NAME;
+    int wrong_ca = (reject == REJECT_CA);
     char label[64];
     int failures = 0;
     if(ca_keygen(ca_pub, ca_priv) != KEM_SUCCESS || ca_keygen(other_pub, other_priv) != KEM_SUCCESS) return 1;
@@ -122,19 +127,19 @@ static int run_handshake(const char *auth_kem_name, uint16_t port, int mutual, i
     uint8_t *cli_sk = malloc(kem_sk_len(auth));
     kem_status_t r = (srv_pk && srv_sk && cli_pk && cli_sk) ? KEM_SUCCESS : KEM_ERROR;
     if(r == KEM_SUCCESS) r = kem_keypair(auth, srv_pk, srv_sk);
-    if(r == KEM_SUCCESS) r = credential_create(srv_identity, sizeof(srv_identity) - 1, srv_pk, kem_pk_len(auth), ca_priv, ca_pub, cred, sizeof(cred), &cred_len);
+    if(r == KEM_SUCCESS) r = credential_create((const uint8_t *)srv_name, strlen(srv_name), srv_pk, kem_pk_len(auth), ca_priv, ca_pub, cred, sizeof(cred), &cred_len);
     if(r == KEM_SUCCESS && mutual) r = kem_keypair(auth, cli_pk, cli_sk);
-    if(r == KEM_SUCCESS && mutual) r = credential_create(cli_identity, sizeof(cli_identity) - 1, cli_pk, kem_pk_len(auth), wrong_ca ? other_priv : ca_priv, wrong_ca ? other_pub : ca_pub, cli_cred, sizeof(cli_cred), &cli_cred_len);
+    if(r == KEM_SUCCESS && mutual) r = credential_create((const uint8_t *)cli_name, strlen(cli_name), cli_pk, kem_pk_len(auth), wrong_ca ? other_priv : ca_priv, wrong_ca ? other_pub : ca_pub, cli_cred, sizeof(cli_cred), &cli_cred_len);
     identity_t cli = {cli_cred, cli_cred_len, cli_sk};
     snprintf(label, sizeof(label), "%s%s", auth_kem_name, mutual ? "-mutual" : "");
     if(r != KEM_SUCCESS){
         failures = 1;
-    }else if(wrong_ca){
+    }else if(reject != REJECT_NONE){
         if(one_handshake(auth_kem_name, label, port, ca_pub, cred, cred_len, srv_sk, &cli, ca_pub, -1) == 0){
-            fprintf(stderr, "[%s] client credential from a wrong CA was accepted\n", label);
+            fprintf(stderr, "[%s] bad credential accepted (case %d)\n", label, reject);
             failures = 1;
         }else{
-            fprintf(stderr, "[%s] wrong client CA rejected: OK\n", label);
+            fprintf(stderr, "[%s] bad credential rejected (case %d): OK\n", label, reject);
         }
     }else{
         for(int i = 0; i <WARMUP + ITERATIONS; i++){
@@ -160,6 +165,8 @@ int main(void){
     failures += run_handshake("ML-KEM-768", 19300, 1, 0);
     failures += run_handshake("HQC-3", 19400, 1, 0);
     failures += run_handshake("X-Wing", 19500, 1, 0);
-    failures += run_handshake("ML-KEM-768", 19600, 1, 1);
+    failures += run_handshake("ML-KEM-768", 19600, 1, REJECT_CA);
+    failures += run_handshake("ML-KEM-768", 19610, 1, REJECT_CLIENT_NAME);
+    failures += run_handshake("ML-KEM-768", 19620, 1, REJECT_SERVER_NAME);
     return failures;
 }

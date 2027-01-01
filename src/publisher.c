@@ -13,6 +13,7 @@
 #include <time.h>
 
 #define CLIENT_ID "D001"
+#define GATEWAY_NAME "gateway"
 #define TOPIC "tele/D001/3303/0/5700"
 #define NOED_SUFFIX "-noed"
 #define MUTUAL_SUFFIX "-mutual"
@@ -63,7 +64,7 @@ static int one_session(const char *kem_name, int early, const char *host, uint16
     fprintf(stderr, "[publisher] connect failed (iteration %d)\n", iteration);
     return 1;
   }
-  if(handshake_client(fd, kem_name, ca_pub, client_id, early ? connect_pkt : NULL, early ? connect_len : 0, &app_tx, &app_rx, &stats, &tm) != KEM_SUCCESS){
+  if(handshake_client(fd, kem_name, ca_pub, GATEWAY_NAME, client_id, early ? connect_pkt : NULL, early ? connect_len : 0, &app_tx, &app_rx, &stats, &tm) != KEM_SUCCESS){
     fprintf(stderr, "[publisher] handshake failed (iteration %d)\n", iteration);
     transport_close(fd);
     return 1;

@@ -73,7 +73,7 @@ static int ct_equal(const uint8_t *a, const uint8_t *b, size_t len){
     return diff == 0;
 }
 
-kem_status_t handshake_client(int fd, const char *auth_kem_name, const uint8_t *ca_pub, const identity_t *client_id, const uint8_t *early_data, size_t early_len, record_dir_t *app_tx, record_dir_t *app_rx, wire_stats_t *stats, timings_t *tm){
+kem_status_t handshake_client(int fd, const char *auth_kem_name, const uint8_t *ca_pub, const char *server_name, const identity_t *client_id, const uint8_t *early_data, size_t early_len, record_dir_t *app_tx, record_dir_t *app_rx, wire_stats_t *stats, timings_t *tm){
     if(tm == NULL || app_tx == NULL || app_rx == NULL || (early_data == NULL && early_len > 0)) return KEM_ERROR;
     if(client_id != NULL && (client_id->cred == NULL || client_id->sk == NULL)) return KEM_ERROR;
     kem_status_t ret = KEM_ERROR;
@@ -146,7 +146,7 @@ kem_status_t handshake_client(int fd, const char *auth_kem_name, const uint8_t *
     }
     if(type != WIRE_SERVER_AUTH) goto cleanup;
     t0 = metrics_now();
-    t = credential_verify(content, content_len, ca_pub, &server_auth_pk, &server_auth_pk_len);
+    t = credential_verify(content, content_len, ca_pub, server_name, &server_auth_pk, &server_auth_pk_len);
     tm->cred_verify_ns = metrics_now() - t0;
     if(t != KEM_SUCCESS || server_auth_pk_len != kem_pk_len(auth)) goto cleanup;
     t0 = metrics_now();
@@ -236,7 +236,7 @@ cleanup:
     return ret;
 }
 
-kem_status_t handshake_server(int fd, const char *auth_kem_name, const uint8_t *cred, size_t cred_len, const uint8_t *auth_sk, const uint8_t *client_ca_pub, record_dir_t *app_tx, record_dir_t *app_rx, wire_stats_t *stats, timings_t *tm){
+kem_status_t handshake_server(int fd, const char *auth_kem_name, const uint8_t *cred, size_t cred_len, const uint8_t *auth_sk, const uint8_t *client_ca_pub, const char *client_name, record_dir_t *app_tx, record_dir_t *app_rx, wire_stats_t *stats, timings_t *tm){
     if(tm == NULL || cred == NULL || auth_sk == NULL || app_tx == NULL || app_rx == NULL) return KEM_ERROR;
     kem_status_t ret = KEM_ERROR;
     kem_status_t t;
@@ -320,7 +320,7 @@ kem_status_t handshake_server(int fd, const char *auth_kem_name, const uint8_t *
         t = recv_encrypted(fd, &ahs_rx, msgbuf, sizeof(msgbuf), &type, &content, &content_len, &tr);
         if(t != KEM_SUCCESS || type != WIRE_CLIENT_CRED) goto cleanup;
         t0 = metrics_now();
-        t = credential_verify(content, content_len, client_ca_pub, &client_pk, &client_pk_len);
+        t = credential_verify(content, content_len, client_ca_pub, client_name, &client_pk, &client_pk_len);
         tm->cred_verify_ns = metrics_now() - t0;
         if(t != KEM_SUCCESS || client_pk_len != kem_pk_len(auth)) goto cleanup;
         t0 = metrics_now();

@@ -70,8 +70,8 @@ kem_status_t ca_keygen(uint8_t *ca_pub, uint8_t *ca_priv){
     return KEM_SUCCESS;
 }
 
-kem_status_t credential_verify(const uint8_t *cred, size_t cred_len, const uint8_t *ca_pub, const uint8_t **kem_pk_out, size_t *kem_pk_len_out){
-    if(cred == NULL || ca_pub == NULL || kem_pk_out == NULL || kem_pk_len_out == NULL) return KEM_ERROR;
+kem_status_t credential_verify(const uint8_t *cred, size_t cred_len, const uint8_t *ca_pub, const char *expected_id, const uint8_t **kem_pk_out, size_t *kem_pk_len_out){
+    if(cred == NULL || ca_pub == NULL || expected_id == NULL || kem_pk_out == NULL || kem_pk_len_out == NULL) return KEM_ERROR;
     if(cred_len < 2) return KEM_ERROR;
     size_t pos = 0;
     size_t identity_len = ((size_t)cred[0] << 8) | cred[1];
@@ -99,6 +99,7 @@ kem_status_t credential_verify(const uint8_t *cred, size_t cred_len, const uint8
     if(ret == 0) ret = wc_ecc_verify_hash(sig, (word32)sig_len, digest, 32, &res, &key);
     wc_ecc_free(&key);
     if(ret != 0 || res != 1) return KEM_ERROR;
+    if(identity_len != strlen(expected_id) || memcmp(cred + 2, expected_id, identity_len) != 0) return KEM_ERROR;
     *kem_pk_out = kem_pk;
     *kem_pk_len_out = kem_pk_len;
     return KEM_SUCCESS;

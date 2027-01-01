@@ -16,6 +16,7 @@
 #define BROKER_HOST "127.0.0.1"
 #define BROKER_PORT 1883
 #define MUTUAL_SUFFIX "-mutual"
+#define CLIENT_NAME "D001"
 
 static int parse_num(const char *s, long min, long max, long *out){
     char *end;
@@ -128,7 +129,7 @@ int main(int argc, char **argv){
         timings_t tm;
         wire_stats_init(&stats);
         timings_init(&tm);
-        if(handshake_server(fd, kem_name, cred, cred_len, sk, mutual ? client_ca : NULL, &app_tx, &app_rx, &stats, &tm) != KEM_SUCCESS){
+        if(handshake_server(fd, kem_name, cred, cred_len, sk, mutual ? client_ca : NULL, CLIENT_NAME, &app_tx, &app_rx, &stats, &tm) != KEM_SUCCESS){
             fprintf(stderr, "[gateway] handshake failed (connection %ld)\n", i);
             transport_close(fd);
             continue;
