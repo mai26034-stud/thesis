@@ -15,6 +15,7 @@
 
 #define BROKER_HOST "127.0.0.1"
 #define BROKER_PORT 1883
+#define MUTUAL_SUFFIX "-mutual"
 
 static int parse_num(const char *s, long min, long max, long *out){
     char *end;
@@ -50,10 +51,22 @@ static int relay(int dev_fd, int broker_fd, record_dir_t *tx, record_dir_t *rx){
 
 int main(int argc, char **argv){
     if(argc < 4 || argc > 5){
-        fprintf(stderr, "usage: %s <KEM> <port> <keys_dir> [connections]\n", argv[0]);
+        fprintf(stderr, "usage: %s <KEM>[-mutual] <port> <keys_dir> [connections]\n", argv[0]);
         return 1;
     }
-    const char *kem_name = argv[1];
+    char kem_name[32];
+    size_t name_len = strlen(argv[1]);
+    size_t suffix_len = strlen(MUTUAL_SUFFIX);
+    int mutual = 0;
+    if(name_len >= sizeof(kem_name)){
+        fprintf(stderr, "[gateway] FAIL: KEM name too long\n");
+        return 1;
+    }
+    memcpy(kem_name, argv[1], name_len + 1);
+    if(name_len > suffix_len && strcmp(kem_name + name_len - suffix_len, MUTUAL_SUFFIX) == 0){
+        kem_name[name_len - suffix_len] = '\0';
+        mutual = 1;
+    }
     const char *dir = argv[3];
     long port;
     long count = 0;
@@ -88,6 +101,16 @@ int main(int argc, char **argv){
         free(sk);
         return 1;
     }
+    uint8_t client_ca[CA_PUB_LEN];
+    if(mutual){
+        int n3 = snprintf(path, sizeof(path), "%s/ca.pub", dir);
+        if(n3 <= 0 || (size_t)n3 >= sizeof(path) || file_read(path, client_ca, sizeof(client_ca), &got) != KEM_SUCCESS || got != CA_PUB_LEN){
+            fprintf(stderr, "[gateway] FAIL: can not read client CA public key\n");
+            wc_ForceZero(sk, sk_len);
+            free(sk);
+            return 1;
+        }
+    }
     int lfd = transport_listen((uint16_t)port);
     if(lfd < 0){
         fprintf(stderr, "[gateway] FAIL: listen on port %ld\n", port);
@@ -105,7 +128,7 @@ int main(int argc, char **argv){
         timings_t tm;
         wire_stats_init(&stats);
         timings_init(&tm);
-        if(handshake_server(fd, kem_name, cred, cred_len, sk, NULL, &app_tx, &app_rx, &stats, &tm) != KEM_SUCCESS){
+        if(handshake_server(fd, kem_name, cred, cred_len, sk, mutual ? client_ca : NULL, &app_tx, &app_rx, &stats, &tm) != KEM_SUCCESS){
             fprintf(stderr, "[gateway] handshake failed (connection %ld)\n", i);
             transport_close(fd);
             continue;
