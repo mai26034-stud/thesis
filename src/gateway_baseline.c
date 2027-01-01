@@ -11,6 +11,7 @@
 #define BROKER_HOST "127.0.0.1"
 #define BROKER_PORT 1883
 #define BUF_SZ 16384
+#define CLIENT_NAME "D001.local"
 
 static int parse_num(const char *s, long min, long max, long *out){
   char *end;
@@ -44,27 +45,30 @@ static int relay(baseline_conn_t *c, int broker_fd){
 }
 
 int main(int argc, char **argv){
-  if(argc < 3 || argc > 4){
-    fprintf(stderr, "usage: %s <port> <certs_dir> [connections]\n", argv[0]);
+  int mutual = (argc == 5 && strcmp(argv[4], "mutual") == 0);
+  if(argc < 3 || argc > 5 || (argc == 5 && !mutual)){
+    fprintf(stderr, "usage: %s <port> <certs_dir> [connections] [mutual]\n", argv[0]);
     return 1;
   }
   long port;
   long count = 0;
-  if(parse_num(argv[1], 1, 65535, &port) != 0 || (argc == 4 && parse_num(argv[3], 0, 1000000, &count) != 0)){
+  if(parse_num(argv[1], 1, 65535, &port) != 0 || (argc >= 4 && parse_num(argv[3], 0, 1000000, &count) != 0)){
     fprintf(stderr, "[gateway baseline] FAIL: bad port or connection count\n");
     return 1;
   }
   char cert[512];
   char key[512];
+  char ca[512];
   int n1 = snprintf(cert, sizeof(cert), "%s/server-cert.pem", argv[2]);
   int n2 = snprintf(key, sizeof(key), "%s/server-key.pem", argv[2]);
-  if(n1 <= 0 || (size_t)n1 >= sizeof(cert) || n2 <= 0 || (size_t)n2 >= sizeof(key)){
+  int n3 = snprintf(ca, sizeof(ca), "%s/ca-cert.pem", argv[2]);
+  if(n1 <= 0 || (size_t)n1 >= sizeof(cert) || n2 <= 0 || (size_t)n2 >= sizeof(key) || n3 <= 0 || (size_t)n3 >= sizeof(ca)){
     fprintf(stderr, "[gateway baseline] FAIL: path too long\n");
     return 1;
   }
   signal(SIGPIPE, SIG_IGN);
   wolfSSL_Init();
-  WOLFSSL_CTX *ctx = baseline_server_ctx(cert, key);
+  WOLFSSL_CTX *ctx = baseline_server_ctx(cert, key, mutual ? ca : NULL);
   if(ctx == NULL){
     fprintf(stderr, "[gateway baseline] FAIL: can not load certificate or key\n");
     wolfSSL_Cleanup();
@@ -87,7 +91,7 @@ int main(int argc, char **argv){
     timings_t tm;
     wire_stats_init(&stats);
     timings_init(&tm);
-    if(baseline_accept(ctx, fd, &conn, &stats, &tm) != KEM_SUCCESS){
+    if(baseline_accept(ctx, fd, mutual ? CLIENT_NAME : NULL, &conn, &stats, &tm) != KEM_SUCCESS){
       fprintf(stderr, "[gateway baseline] handshake failed (connection %ld)\n", i);
       transport_close(fd);
       continue;

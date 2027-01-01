@@ -9,6 +9,7 @@
 #include <time.h>
 
 #define CLIENT_ID "D001"
+#define GATEWAY_NAME "localhost"
 #define TOPIC "tele/D001/3303/0/5700"
 #define BUF_SZ 16384
 
@@ -43,7 +44,7 @@ static int one_session(WOLFSSL_CTX *ctx, const char *host, uint16_t port, int it
     fprintf(stderr, "[publisher baseline] connect failed (iteration %d)\n", iteration);
     return 1;
   }
-  if(baseline_connect(ctx, fd, &conn, &stats, &tm) != KEM_SUCCESS){
+  if(baseline_connect(ctx, fd, GATEWAY_NAME, &conn, &stats, &tm) != KEM_SUCCESS){
     fprintf(stderr, "[publisher baseline] handshake failed (iteration %d)\n", iteration);
     transport_close(fd);
     return 1;
@@ -80,8 +81,8 @@ static int one_session(WOLFSSL_CTX *ctx, const char *host, uint16_t port, int it
 }
 
 int main(int argc, char **argv){
-  if(argc != 5){
-    fprintf(stderr, "usage: %s <host> <port> <ca_cert.pem> <connections>\n", argv[0]);
+  if(argc != 5 && argc != 6){
+    fprintf(stderr, "usage: %s <host> <port> <ca_cert.pem> <connections> [client_certs_dir]\n", argv[0]);
     return 1;
   }
   long port, count;
@@ -89,11 +90,22 @@ int main(int argc, char **argv){
     fprintf(stderr, "[publisher baseline] FAIL: bad port or connection count\n");
     return 1;
   }
+  char cert[512];
+  char key[512];
+  int mutual = (argc == 6);
+  if(mutual){
+    int n1 = snprintf(cert, sizeof(cert), "%s/client-cert.pem", argv[5]);
+    int n2 = snprintf(key, sizeof(key), "%s/client-key.pem", argv[5]);
+    if(n1 <= 0 || (size_t)n1 >= sizeof(cert) || n2 <= 0 || (size_t)n2 >= sizeof(key)){
+      fprintf(stderr, "[publisher baseline] FAIL: path too long\n");
+      return 1;
+    }
+  }
   signal(SIGPIPE, SIG_IGN);
   wolfSSL_Init();
-  WOLFSSL_CTX *ctx = baseline_client_ctx(argv[3]);
+  WOLFSSL_CTX *ctx = baseline_client_ctx(argv[3], mutual ? cert : NULL, mutual ? key : NULL);
   if(ctx == NULL){
-    fprintf(stderr, "[publisher baseline] FAIL: can not load CA certificate\n");
+    fprintf(stderr, "[publisher baseline] FAIL: can not load certificates or key\n");
     wolfSSL_Cleanup();
     return 1;
   }
