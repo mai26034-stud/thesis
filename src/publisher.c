@@ -4,6 +4,7 @@
 #include "files.h"
 #include "metrics.h"
 #include "mqtt.h"
+#include "trace.h"
 #include <wolfssl/options.h>
 #include <wolfssl/wolfcrypt/memory.h>
 #include <stdio.h>
@@ -126,6 +127,7 @@ int main(int argc, char **argv){
     return 1;
   }
   signal(SIGPIPE, SIG_IGN);
+  TRACE_ROLE("publisher");
   uint8_t ca_pub[CA_PUB_LEN];
   size_t got = 0;
   if(file_read(argv[4], ca_pub, sizeof(ca_pub), &got) != KEM_SUCCESS || got != CA_PUB_LEN){

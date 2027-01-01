@@ -21,3 +21,5 @@ src/publisher_baseline
 results/
 src/vg*.txt
 __pycache__/
+src/gateway_trace
+src/publisher_trace

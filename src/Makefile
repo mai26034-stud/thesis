@@ -49,7 +49,15 @@ gateway_baseline: gateway_baseline.c baseline.c transport.c wire.c metrics.c
 publisher_baseline: publisher_baseline.c baseline.c transport.c wire.c metrics.c mqtt.c
 	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS) -lwolfssl -lm
 
-clean:
-	rm -f test_kem test_ks test_wire test_transport test_handshake test_baseline test_mqtt mqtt_smoke *.o test_record provision gateway publisher gateway_baseline publisher_baseline
+demo: gateway_trace publisher_trace
 
-.PHONY: all clean
+gateway_trace: gateway.c files.c trace.c $(CORE)
+	$(CC) $(CFLAGS) -DDEMO_TRACE $^ -o $@ $(LDFLAGS) $(LIBS)
+
+publisher_trace: publisher.c files.c mqtt.c trace.c $(CORE)
+	$(CC) $(CFLAGS) -DDEMO_TRACE $^ -o $@ $(LDFLAGS) $(LIBS)
+
+clean:
+	rm -f test_kem test_ks test_wire test_transport test_handshake test_baseline test_mqtt mqtt_smoke *.o test_record provision gateway publisher gateway_baseline publisher_baseline gateway_trace publisher_trace
+
+.PHONY: all demo clean

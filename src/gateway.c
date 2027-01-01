@@ -4,6 +4,7 @@
 #include "files.h"
 #include "metrics.h"
 #include "kem.h"
+#include "trace.h"
 #include <wolfssl/options.h>
 #include <wolfssl/wolfcrypt/memory.h>
 #include <stdio.h>
@@ -76,6 +77,7 @@ int main(int argc, char **argv){
         return 1;
     }
     signal(SIGPIPE, SIG_IGN);
+    TRACE_ROLE("gateway");
     kem_t *k = kem_open(kem_name);
     if(k == NULL){
         fprintf(stderr, "[gateway] FAIL: unknown KEM %s\n", kem_name);
